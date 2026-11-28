@@ -177,6 +177,9 @@ struct MenuContent: View {
         .onChange(of: remote.isConnected) { _ in
             onPreferredHeight(preferredHeight)
         }
+        .onChange(of: remote.segmentPlayback != nil) { _ in
+            onPreferredHeight(preferredHeight)
+        }
     }
 
     private var header: some View {
@@ -215,6 +218,7 @@ struct MenuContent: View {
                     .lineLimit(2)
                 HStack {
                     Text(remote.playbackLabel)
+                    Text(remote.segmentPlayback == nil ? "檔案模式" : "段落模式")
                     Spacer()
                     Text("剩餘 \(remote.formattedRemaining)")
                 }
@@ -314,12 +318,103 @@ struct MenuContent: View {
                 }
             }
 
+            cueControls
+            if let segment = remote.segmentPlayback {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("段落 \(segment.number)")
+                        Spacer()
+                        Text("剩餘 \(segment.remaining)")
+                    }
+                    ProgressView(value: segment.progress)
+                        .tint(.orange)
+                        .accessibilityLabel("段落播放進度")
+                    Text("\(segment.elapsed) / \(segment.duration)")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.caption.monospacedDigit())
+            }
             playlist
 
             if let error = updater.errorMessage, !error.isEmpty {
                 Text(error)
                     .font(.caption)
                     .foregroundColor(Color(updater.state == .upToDate ? NSColor.secondaryLabelColor : NSColor.systemRed))
+            }
+        }
+    }
+
+    private var cueControls: some View {
+        let editor = remote.state["cueEditor"] as? [String: Any]
+        let segment = editor?["segment"] as? Int
+        let status = editor?["status"] as? String ?? ""
+        let segments = editor?["segments"] as? [[String: Any]] ?? []
+        let mediaURL = remote.state["url"] as? String ?? ""
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button("增加段落") { remote.command("cue_mark_start") }
+                    .disabled(editor == nil || segment != nil || remote.state["idle"] as? Bool == true)
+                Button(segment.map { "第 \($0) 段終點" } ?? "標記終點") {
+                    remote.command("cue_mark_end")
+                }
+                .disabled(segment == nil)
+                Button("取消標記") { remote.command("cue_cancel") }
+                    .disabled(segment == nil)
+                Menu("刪除段落") {
+                    ForEach(segments.compactMap { $0["number"] as? Int }, id: \.self) { number in
+                        Menu("段落 \(number)") {
+                            Button("確認刪除段落 \(number)", role: .destructive) {
+                                if let start = segments.first(where: { $0["number"] as? Int == number })?["start"] as? Int {
+                                    remote.command("cue_delete_segment", args: [
+                                        "segment": number, "start": start, "expectedUrl": mediaURL,
+                                    ])
+                                }
+                            }
+                        }
+                    }
+                }
+                .fixedSize()
+                .disabled(segments.isEmpty || segment != nil)
+            }
+            Text(editor == nil ? "開啟媒體並確認 IINA 外掛已更新" : status.isEmpty ? "用目前播放位置標記 CUE" : status)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .help(status)
+            if editor != nil {
+                HStack {
+                    Button("播放段落") { remote.command("segment_resume") }
+                    Button("暫停段落") { remote.command("segment_pause") }
+                        .disabled(remote.segmentPlayback == nil)
+                    Picker("段落循環", selection: Binding(
+                        get: { (remote.state["cueEditor"] as? [String: Any])?["loopMode"] as? String ?? "none" },
+                        set: { remote.command("segment_loop", args: ["mode": $0]) }
+                    )) {
+                        Text("播完暫停").tag("none")
+                        Text("單段循環").tag("single")
+                        Text("清單循環").tag("playlist")
+                    }
+                    .labelsHidden()
+                    .accessibilityLabel("段落循環方式")
+                }
+                .disabled(segments.isEmpty)
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(segments.compactMap { $0["number"] as? Int }, id: \.self) { number in
+                            Button("段落 \(number)") {
+                                remote.command("play_segment", args: [
+                                    "segment": number,
+                                    "expectedUrl": mediaURL
+                                ])
+                            }
+                            .help(segments.first { $0["number"] as? Int == number }?["title"] as? String ?? "")
+                        }
+                        if segments.isEmpty {
+                            Text("尚無 CUE 段落").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(height: 28)
             }
         }
     }
@@ -389,9 +484,10 @@ struct MenuContent: View {
     }
 
     private var preferredHeight: CGFloat {
-        let base: CGFloat = remote.isConnected ? 502 : 205
+        let base: CGFloat = remote.isConnected ? 615 : 205
         let settingsHeight: CGFloat = showingSettings ? 112 : 0
-        return base + settingsHeight
+        let segmentHeight: CGFloat = remote.isConnected && remote.segmentPlayback != nil ? 64 : 0
+        return base + settingsHeight + segmentHeight
     }
 
     private var playbackModeLabel: String {

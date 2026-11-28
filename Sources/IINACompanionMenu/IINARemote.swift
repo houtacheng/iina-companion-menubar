@@ -95,6 +95,15 @@ final class IINARemote: ObservableObject {
     }
     var formattedRemaining: String { formatTime(number(state["remaining"])) }
 
+    var segmentPlayback: (number: Int, progress: Double, elapsed: String, duration: String, remaining: String)? {
+        guard let segment = state["segmentPlayback"] as? [String: Any],
+              let index = segment["number"] as? Int,
+              let duration = number(segment["duration"]), duration.isFinite, duration > 0,
+              let elapsed = number(segment["elapsed"]), elapsed.isFinite else { return nil }
+        return (index, min(1, max(0, elapsed / duration)), formatTime(elapsed.rounded(.down)),
+                formatTime(duration.rounded()), formatTime(number(segment["remainingSeconds"])))
+    }
+
     func formattedPosition(forProgress progress: Double) -> String {
         guard let duration = number(state["duration"]), duration > 0 else {
             return formatTime(number(state["position"]))
